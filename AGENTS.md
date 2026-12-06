@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application architecture
+- Use TanStack Start file routes and the existing managed Cloud integration; this preserves the deployment runtime.
+- Keep career normalization, scoring, schemas and deterministic demo generation in a pure shared domain module so the rules can be tested independently.
+- Keep AI calls behind authenticated server functions using the Gateway SDK and validate every output before saving it.
+- Use one root account provider and one identity-transition listener; private records use owner-scoped database policies, while anonymous demonstration state stays session-local.
+- Store a validated roadmap snapshot with normalized phases and milestones; progress records key individual tasks and power all analytics.
