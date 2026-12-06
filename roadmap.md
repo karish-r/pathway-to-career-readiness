@@ -6,3 +6,4 @@
 - [ ] Saved task progress, resources and PDF download
 - [ ] Tests, documentation and end-to-end verification
 - [ ] Optional privacy-conscious coordinator reporting (requires authorized coordinator roles)
+- [ ] Make real student accounts the default, remove sample details from signed-out pages, and verify live Gemini with saved data
