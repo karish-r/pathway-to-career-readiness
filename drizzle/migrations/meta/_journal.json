@@ -8,6 +8,13 @@
       "when": 1796550392100,
       "tag": "0000_careerpilot_student_journeys",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796617283280,
+      "tag": "0001_connected_assessments_and_roadmap_history",
+      "breakpoints": true
     }
   ]
 }

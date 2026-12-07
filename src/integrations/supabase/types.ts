@@ -19,6 +19,7 @@ export type Database = {
           category: string
           description: string
           id: string
+          requirements: NonNullable<Json>
           skills: NonNullable<Json>
           title: string
         }
@@ -27,6 +28,7 @@ export type Database = {
           category: string
           description: string
           id: string
+          requirements?: NonNullable<Json>
           skills?: NonNullable<Json>
           title: string
         }
@@ -34,16 +36,66 @@ export type Database = {
           category?: string
           description?: string
           id?: string
+          requirements?: NonNullable<Json>
           skills?: NonNullable<Json>
           title?: string
         }
         Relationships: []
       }
+      generation_jobs: {
+        Row: {
+          created_at: string
+          error_message: string | null
+          fingerprint: string
+          id: string
+          roadmap_id: string | null
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          error_message?: string | null
+          fingerprint: string
+          id?: string
+          roadmap_id?: string | null
+          status: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          error_message?: string | null
+          fingerprint?: string
+          id?: string
+          roadmap_id?: string | null
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "generation_jobs_roadmap_id_fkey"
+            columns: ["roadmap_id"]
+            isOneToOne: false
+            referencedRelation: "roadmaps"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "generation_jobs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       learning_resources: {
         Row: {
           category: string
+          covered_skills: NonNullable<Json>
           difficulty: string
           id: string
+          platform: string
+          pricing: string
           skill: string
           title: string
           url: string
@@ -51,16 +103,22 @@ export type Database = {
         ComputedFields: never
         Insert: {
           category: string
+          covered_skills?: NonNullable<Json>
           difficulty?: string
           id: string
+          platform?: string
+          pricing?: string
           skill: string
           title: string
           url: string
         }
         Update: {
           category?: string
+          covered_skills?: NonNullable<Json>
           difficulty?: string
           id?: string
+          platform?: string
+          pricing?: string
           skill?: string
           title?: string
           url?: string
@@ -238,6 +296,8 @@ export type Database = {
           career: string
           content: NonNullable<Json>
           created_at: string
+          duration_months: number | null
+          generation_key: string | null
           id: string
           source: string
           user_id: string
@@ -247,6 +307,8 @@ export type Database = {
           career: string
           content: NonNullable<Json>
           created_at?: string
+          duration_months?: number | null
+          generation_key?: string | null
           id?: string
           source: string
           user_id: string
@@ -255,6 +317,8 @@ export type Database = {
           career?: string
           content?: NonNullable<Json>
           created_at?: string
+          duration_months?: number | null
+          generation_key?: string | null
           id?: string
           source?: string
           user_id?: string
@@ -305,6 +369,72 @@ export type Database = {
           },
         ]
       }
+      skill_assessments: {
+        Row: {
+          answers: NonNullable<Json>
+          created_at: string
+          id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          answers: NonNullable<Json>
+          created_at?: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          answers?: NonNullable<Json>
+          created_at?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "skill_assessments_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      skill_gap_analyses: {
+        Row: {
+          analysis: NonNullable<Json>
+          career: string
+          created_at: string
+          fingerprint: string
+          id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          analysis: NonNullable<Json>
+          career: string
+          created_at?: string
+          fingerprint: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          analysis?: NonNullable<Json>
+          career?: string
+          created_at?: string
+          fingerprint?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "skill_gap_analyses_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       student_skills: {
         Row: {
           category: string
@@ -343,7 +473,24 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      claim_student_generation: {
+        Args: { p_fingerprint: string }
+        Returns: boolean
+      }
+      save_student_assessment: { Args: { p_skills: Json }; Returns: undefined }
+      save_student_roadmap: {
+        Args: {
+          p_career: string
+          p_content: Json
+          p_key: string
+          p_months: number
+        }
+        Returns: string
+      }
+      set_student_task: {
+        Args: { p_completed: boolean; p_key: string; p_roadmap_id: string }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
