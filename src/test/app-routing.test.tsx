@@ -7,11 +7,39 @@ import { routeTree } from "@/routeTree.gen";
 // Match routes without running loaders or rendering: loaders may need a server or
 // network the test run lacks, and jsdom never loads the stylesheets React waits on.
 describe("App routing", () => {
-  it("matches a page for / instead of falling back to not found", () => {
+  it("matches all core public and authenticated workspace paths", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
 
-    const matches = router.matchRoutes("/");
+    for (const path of [
+      "/",
+      "/auth",
+      "/welcome",
+      "/careers",
+      "/resources",
+      "/reset-password",
+      "/profile",
+      "/onboarding",
+      "/assessment",
+      "/skill-gap",
+      "/roadmap",
+      "/progress",
+      "/placement",
+      "/download",
+      "/settings",
+    ]) {
+      const matches = router.matchRoutes(path);
+      expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
+    }
+  });
 
-    expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
+  it("preserves personalized mode and skills search params on /resources", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+    const matches = router.matchRoutes("/resources", {
+      mode: "personalized",
+      skills: "React,SQL",
+    });
+    const last = matches.at(-1);
+    expect(last?.routeId).toBe("/resources");
+    expect(last?.search).toEqual({ mode: "personalized", skills: "React,SQL" });
   });
 });
