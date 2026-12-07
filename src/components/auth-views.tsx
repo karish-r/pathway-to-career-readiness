@@ -1,9 +1,173 @@
-import {useEffect,useState,type FormEvent} from 'react';
-import {Link,useNavigate} from '@tanstack/react-router';
-import {ArrowRight,Compass,LoaderCircle} from 'lucide-react';
-import {Button} from '@/components/ui/button';
-import {supabase} from '@/integrations/supabase/client';
-import {useCareer} from './career-provider';
-import {Brand} from './career-shell';
-export function AuthView(){const [mode,setMode]=useState<'login'|'signup'|'forgot'>('login');const [name,setName]=useState('');const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');const [error,setError]=useState('');const {user,profile,loading}=useCareer();const navigate=useNavigate();useEffect(()=>{if(user&&!loading)void navigate({to:profile.qualification?'/':'/onboarding'});},[user,profile.qualification,loading,navigate]);async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError('');setMessage('');try{if(mode==='signup'){const {data,error}=await supabase.auth.signUp({email,password,options:{data:{full_name:name},emailRedirectTo:window.location.origin}});if(error)throw error;if(!data.session)setMessage('Check your email to confirm your account. After confirmation, sign in to continue.');else await navigate({to:'/onboarding'});}else if(mode==='forgot'){const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:`${window.location.origin}/reset-password`});if(error)throw error;setMessage('If this email has an account, a password reset link has been sent.');}else{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)throw error;}}catch(e){setError(e instanceof Error?e.message:'Unable to continue. Please try again.');}finally{setBusy(false);}}return <div className="auth-page"><section className="auth-brand"><div className="flex gap-3 items-center"><Compass size={35}/><strong className="text-2xl">CareerPilot</strong></div><h1>Your Future.<br/>Your Skills.<br/>Your Roadmap.</h1><p>A clear direction is the beginning of something great.<br/>Build yours with CareerPilot.</p><img src="/images/career-flight.png" alt="A career rocket taking flight"/><p className="text-xs">SmartSphere · Team 10</p></section><section className="auth-form"><div className="auth-inner"><Link to="/"><Brand/></Link><h1 className="mt-10">{mode==='signup'?'Your next chapter starts here':mode==='forgot'?'Reset your password':'Welcome back'}</h1><p>{mode==='signup'?'Create an account to save your profile and personalized roadmap.':mode==='forgot'?'Enter your email and we’ll send a secure recovery link.':'Sign in to pick up where your learning journey left off.'}</p><form onSubmit={e=>void submit(e)}>{mode==='signup'&&<div className="field"><label htmlFor="auth-name">Full name</label><input id="auth-name" value={name} minLength={2} required autoComplete="name" onChange={e=>setName(e.target.value)}/></div>}<div className="field"><label htmlFor="auth-email">Email address</label><input id="auth-email" type="email" value={email} required autoComplete="email" onChange={e=>setEmail(e.target.value)}/></div>{mode!=='forgot'&&<div className="field"><label htmlFor="auth-password">Password</label><input id="auth-password" type="password" value={password} minLength={8} required autoComplete={mode==='signup'?'new-password':'current-password'} onChange={e=>setPassword(e.target.value)}/></div>}{mode==='login'&&<Button variant="link" size="sm" type="button" className="mb-4 px-0" onClick={()=>{setMode('forgot');setError('');setMessage('');}}>Forgot password?</Button>}{error&&<p role="alert" className="error-notice">{error}</p>}{message&&<p role="status" className="notice">{message}</p>}<Button disabled={busy} type="submit" className="w-full" size="lg">{busy?<LoaderCircle className="animate-spin"/>:<ArrowRight/>}{mode==='signup'?'Create account':mode==='forgot'?'Send reset link':'Sign in'}</Button></form><div className="text-center mt-5"><Button variant="link" onClick={()=>{setMode(mode==='login'?'signup':'login');setMessage('');setError('');}}>{mode==='login'?'New to CareerPilot? Create an account':'Already have an account? Sign in'}</Button></div><div className="panel-footer text-center mt-6"><Button variant="outline" asChild className="w-full"><Link to="/welcome">Learn about CareerPilot <ArrowRight/></Link></Button><p className="subtle mt-4">Your profile and learning progress stay private to your account.</p></div></div></section></div>;}
-export function ResetPasswordView(){const [password,setPassword]=useState('');const [confirm,setConfirm]=useState('');const [recovery,setRecovery]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');const [error,setError]=useState('');useEffect(()=>{const hash=new URLSearchParams(window.location.hash.slice(1));setRecovery(hash.get('type')==='recovery');if(hash.get('type')==='recovery')sessionStorage.setItem('careerpilot-recovery','yes');else if(sessionStorage.getItem('careerpilot-recovery')==='yes')setRecovery(true);},[]);async function submit(e:FormEvent){e.preventDefault();if(password!==confirm){setError('Passwords must match.');return;}setBusy(true);const {error}=await supabase.auth.updateUser({password});setBusy(false);if(error)setError(error.message);else{sessionStorage.removeItem('careerpilot-recovery');setMessage('Your password has been updated. You can now sign in.');}}return <section className="auth-form min-h-screen"><div className="auth-inner"><Brand/><h1 className="mt-8">Set a new password</h1>{recovery?<form onSubmit={e=>void submit(e)}><p>Choose a strong password with at least eight characters.</p><div className="field"><label htmlFor="new-password">New password</label><input id="new-password" type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></div><div className="field"><label htmlFor="confirm-password">Confirm password</label><input id="confirm-password" type="password" minLength={8} required value={confirm} onChange={e=>setConfirm(e.target.value)}/></div><Button disabled={busy||Boolean(message)} type="submit">Update password</Button></form>:<p className="notice">Open the recovery link from your email to set a new password.</p>}{error&&<p className="error-notice" role="alert">{error}</p>}{message&&<p className="notice" role="status">{message}</p>}<Button asChild variant="link" className="mt-5"><Link to="/auth">Back to sign in <ArrowRight/></Link></Button></div></section>;}
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { LoaderCircle } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+
+export function AuthView({ mode = "login" }: { mode?: "login" | "signup" }) {
+  const isSignup = mode === "signup";
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const navigate = useNavigate();
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      setError("Please enter both email and password.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (isSignup) {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: { full_name: fullName.trim() },
+          },
+        });
+
+        if (signUpError) {
+          const msg = signUpError.message.toLowerCase();
+          if (msg.includes("already registered") || msg.includes("already exists")) {
+            setError("This email is already registered. Please sign in instead.");
+          } else {
+            setError(signUpError.message);
+          }
+          return;
+        }
+
+        // Supabase returns empty identities when email confirmation is on and email already exists
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setError("This email is already registered. Please sign in instead.");
+          return;
+        }
+
+        if (data.session) {
+          toast.success("Account created — welcome to CareerPilot");
+          await navigate({ to: "/onboarding" });
+        } else {
+          setInfo(
+            "Check your email to confirm your account, or sign in if you have already confirmed it.",
+          );
+        }
+      } else {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+
+        if (signInError) {
+          setError(signInError.message);
+          return;
+        }
+
+        toast.success("Signed in");
+        await navigate({ to: "/" });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authentication failed. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background p-6">
+      <section className="panel w-full max-w-md">
+        <h1 className="text-xl font-semibold mb-2">
+          {isSignup ? "Create your CareerPilot account" : "Sign in to CareerPilot"}
+        </h1>
+        <p className="subtle mb-6">
+          {isSignup
+            ? "Start with a fresh account to save your profile, skill gaps, and roadmap."
+            : "Access your saved profile, skills, roadmaps, and placement prep."}
+        </p>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {isSignup && (
+            <div className="field">
+              <label htmlFor="auth-name">Full name</label>
+              <input
+                id="auth-name"
+                required
+                minLength={2}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Karishma R"
+              />
+            </div>
+          )}
+
+          <div className="field">
+            <label htmlFor="auth-email">Email</label>
+            <input
+              id="auth-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="auth-password">Password</label>
+            <input
+              id="auth-password"
+              type="password"
+              required
+              minLength={6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+          </div>
+
+          {error && (
+            <p role="alert" className="error-notice">
+              {error}
+            </p>
+          )}
+          {info && <p className="notice">{info}</p>}
+
+          <Button type="submit" disabled={busy} className="w-full">
+            {busy && <LoaderCircle className="animate-spin" />}
+            {isSignup ? "Create account" : "Sign in"}
+          </Button>
+        </form>
+
+        <div className="mt-5 text-xs flex items-center justify-between gap-2">
+          {isSignup ? (
+            <span>
+              Already have an account?{" "}
+              <Link to="/auth" className="underline text-primary">
+                Sign in
+              </Link>
+            </span>
+          ) : (
+            <span>
+              New to CareerPilot?{" "}
+              <Link to="/auth" search={{ mode: "signup" }} className="underline text-primary">
+                Create an account
+              </Link>
+            </span>
+          )}
+          <Link to="/reset-password" className="underline text-muted-foreground">
+            Reset password
+          </Link>
+        </div>
+      </section>
+    </div>
+  );
+}

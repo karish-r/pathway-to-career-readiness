@@ -1,273 +1,230 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { requireAuthenticatedUser } from "@/integrations/supabase/auth-middleware";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   analyzeSkills,
   defaultRequirements,
   durationSchema,
-  normalizeSkill,
   profileSchema,
-  requirementSchema,
   roadmapSchema,
   skillSchema,
 } from "./career-data";
 
+async function getCaller() {
+  const request = getRequest();
+  return requireAuthenticatedUser(request);
+}
+
 export const ensureStudentProfile = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ full_name: z.string().max(100).optional() }).parse(input ?? {}),
+  .inputValidator((data: unknown) =>
+    z.object({ full_name: z.string().optional() }).parse(data ?? {}),
   )
-  .handler(async ({ data, context }) => {
-    const existing = await context.supabase
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { data: existing, error: selectError } = await supabaseAdmin
       .from("profiles")
       .select("id")
-      .eq("id", context.userId)
+      .eq("id", user.id)
       .maybeSingle();
-    if (existing.error) {
-      throw new Error("Could not verify your student profile.");
-    }
-    if (!existing.data) {
-      const created = await context.supabase.from("profiles").insert({
-        id: context.userId,
-        full_name: data.full_name?.trim() ?? "",
-      });
-      if (created.error && created.error.code !== "23505") {
-        throw new Error("Could not initialize your student profile.");
-      }
-    }
-    return { ok: true };
+
+    if (selectError) throw new Error(selectError.message);
+    if (existing) return { id: existing.id };
+
+    const { error: insertError } = await supabaseAdmin.from("profiles").insert({
+      id: user.id,
+      full_name: data.full_name ?? "",
+      qualification: "",
+      college: "",
+      graduation_year: 2027,
+      experience: "Beginner",
+      career: "Full Stack Developer",
+      daily_hours: 2,
+      interests: "",
+    });
+    if (insertError) throw new Error(insertError.message);
+    return { id: user.id };
   });
 
 export const updateStudentProfile = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => profileSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const career = await context.supabase
-      .from("career_roles")
-      .select("id")
-      .eq("title", data.career)
-      .maybeSingle();
-    if (career.error || !career.data) {
-      throw new Error("Choose an available career path.");
-    }
-    const result = await context.supabase.from("profiles").upsert({ id: context.userId, ...data });
-    if (result.error) {
-      throw new Error("Your profile could not save. Please try again.");
-    }
+  .inputValidator((data: unknown) => profileSchema.parse(data))
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { error } = await supabaseAdmin.from("profiles").upsert(
+      {
+        id: user.id,
+        full_name: data.full_name,
+        qualification: data.qualification,
+        college: data.college,
+        graduation_year: data.graduation_year,
+        experience: data.experience,
+        career: data.career,
+        daily_hours: data.daily_hours,
+        interests: data.interests,
+      },
+      { onConflict: "id" },
+    );
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
 
 export const selectStudentCareer = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ career: z.string().min(1).max(100) }).parse(input))
-  .handler(async ({ data, context }) => {
-    const career = await context.supabase
-      .from("career_roles")
-      .select("id")
-      .eq("title", data.career)
-      .maybeSingle();
-    if (career.error || !career.data) {
-      throw new Error("Choose an available career path.");
-    }
-    const existing = await context.supabase
+  .inputValidator((data: unknown) => z.object({ career: z.string().min(1) }).parse(data))
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { error } = await supabaseAdmin
       .from("profiles")
-      .select("id")
-      .eq("id", context.userId)
-      .maybeSingle();
-    if (existing.error) {
-      throw new Error("Your career choice could not save.");
-    }
-    const result = existing.data
-      ? await context.supabase
-          .from("profiles")
-          .update({ career: data.career })
-          .eq("id", context.userId)
-      : await context.supabase.from("profiles").insert({ id: context.userId, career: data.career });
-    if (result.error) {
-      throw new Error("Your career choice could not save.");
-    }
+      .upsert({ id: user.id, career: data.career }, { onConflict: "id" });
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
 
 export const updateStudentSkills = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.array(skillSchema).max(100).parse(input))
-  .handler(async ({ data, context }) => {
-    const keys = data.map((s) => normalizeSkill(s.name));
-    if (new Set(keys).size !== keys.length) {
-      throw new Error("Equivalent skills cannot be added more than once.");
+  .inputValidator((data: unknown) => z.array(skillSchema).parse(data))
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { error: deleteError } = await supabaseAdmin
+      .from("student_skills")
+      .delete()
+      .eq("user_id", user.id);
+    if (deleteError) throw new Error(deleteError.message);
+
+    if (data.length) {
+      const rows = data.map((sk) => ({
+        user_id: user.id,
+        name: sk.name,
+        level: sk.level,
+        category: sk.category,
+      }));
+      const { error: insertError } = await supabaseAdmin.from("student_skills").insert(rows);
+      if (insertError) throw new Error(insertError.message);
     }
-    const { error } = await context.supabase.rpc("save_student_assessment", { p_skills: data });
-    if (error) {
-      throw new Error("Your assessment could not save. No changes were applied.");
-    }
+
+    await supabaseAdmin.from("skill_assessments").insert({
+      user_id: user.id,
+      skills_snapshot: data,
+    });
+
     return { ok: true };
   });
 
+export const saveSkillAnalysis = createServerFn({ method: "POST" }).handler(async () => {
+  const { user } = await getCaller();
+  const [profileRes, skillsRes] = await Promise.all([
+    supabaseAdmin.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabaseAdmin.from("student_skills").select("*").eq("user_id", user.id),
+  ]);
+  const career = profileRes.data?.career || "Full Stack Developer";
+  const parsedSkills = (skillsRes.data ?? []).map((s) => skillSchema.parse(s));
+  const analysis = analyzeSkills(parsedSkills, career, defaultRequirements(career));
+
+  const { error } = await supabaseAdmin.from("skill_gap_analyses").insert({
+    user_id: user.id,
+    career,
+    match_percentage: analysis.percentage,
+    analysis_data: analysis,
+  });
+  if (error) return { saved: false as const };
+  return { saved: true as const };
+});
+
 export const saveRoadmapHistory = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .inputValidator((data: unknown) =>
     z
       .object({
-        career: z.string().min(1).max(100),
+        career: z.string().min(1),
         durationMonths: durationSchema,
         roadmap: roadmapSchema,
-        generationKey: z.string().min(8).max(128),
+        generationKey: z.string().optional(),
       })
-      .parse(input),
+      .parse(data),
   )
-  .handler(async ({ data, context }) => {
-    const payload = {
-      ...data.roadmap,
-      duration_months: data.durationMonths,
-    };
-    const { data: roadmapId, error } = await context.supabase.rpc("save_student_roadmap", {
-      p_content: payload,
-      p_career: data.career,
-      p_months: data.durationMonths,
-      p_key: data.generationKey,
-    });
-    if (error || !roadmapId) {
-      throw new Error("Your roadmap could not be saved to Supabase.");
-    }
-    return { roadmapId };
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { data: inserted, error } = await supabaseAdmin
+      .from("roadmaps")
+      .insert({
+        user_id: user.id,
+        career: data.career,
+        duration_months: data.durationMonths,
+        source: "CareerPilot • personalized roadmap",
+        content: data.roadmap,
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    return { roadmapId: inserted.id };
   });
 
 export const updateStudentTask = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .inputValidator((data: unknown) =>
     z
       .object({
-        roadmapId: z.uuid(),
-        key: z.string().regex(/^\d+-\d+$/),
+        roadmapId: z.string().min(1),
+        key: z.string().min(1),
         completed: z.boolean(),
       })
-      .parse(input),
+      .parse(data),
   )
-  .handler(async ({ data, context }) => {
-    const { error } = await context.supabase.rpc("set_student_task", {
-      p_roadmap_id: data.roadmapId,
-      p_key: data.key,
-      p_completed: data.completed,
-    });
-    if (error) {
-      throw new Error("Progress could not save. Please try again.");
-    }
-    return { updatedAt: new Date().toISOString() };
-  });
-
-export const saveSkillAnalysis = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const p = await context.supabase
-      .from("profiles")
-      .select("career,qualification")
-      .eq("id", context.userId)
-      .maybeSingle();
-    if (p.error || !p.data) {
-      throw new Error("Profile not found.");
-    }
-    const s = await context.supabase
-      .from("student_skills")
-      .select("name,level,category")
-      .eq("user_id", context.userId)
-      .order("name")
-      .limit(100);
-    if (s.error) {
-      throw new Error("Assessment could not load.");
-    }
-    if (!p.data.career || !s.data.length) {
-      return { saved: false as const };
-    }
-    const c = await context.supabase
-      .from("career_roles")
-      .select("requirements")
-      .eq("title", p.data.career)
-      .maybeSingle();
-    if (c.error) {
-      throw new Error("Career requirements could not load.");
-    }
-    const skills = s.data.map((row) => skillSchema.parse(row));
-    const parsedReq = c.data?.requirements
-      ? z.array(requirementSchema).safeParse(c.data.requirements)
-      : null;
-    const requirements =
-      parsedReq?.success && parsedReq.data.length
-        ? parsedReq.data
-        : defaultRequirements(p.data.career);
-    const analysis = analyzeSkills(skills, p.data.career, requirements);
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(JSON.stringify({ career: p.data.career, skills, requirements })),
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const updatedAt = new Date().toISOString();
+    const { error } = await supabaseAdmin.from("progress_tracking").upsert(
+      {
+        user_id: user.id,
+        roadmap_id: data.roadmapId,
+        task_key: data.key,
+        completed: data.completed,
+        updated_at: updatedAt,
+      },
+      { onConflict: "roadmap_id,task_key" },
     );
-    const fingerprint = Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, "0"),
-    ).join("");
-    const prior = await context.supabase
-      .from("skill_gap_analyses")
-      .select("id")
-      .eq("user_id", context.userId)
-      .eq("fingerprint", fingerprint)
-      .maybeSingle();
-    if (prior.error) {
-      throw new Error("Analysis history could not load.");
-    }
-    if (!prior.data) {
-      const r = await context.supabase
-        .from("skill_gap_analyses")
-        .insert({ user_id: context.userId, career: p.data.career, fingerprint, analysis });
-      if (r.error && r.error.code !== "23505") {
-        throw new Error("Analysis could not save.");
-      }
-    }
-    return { saved: true as const, analysis };
+    if (error) throw new Error(error.message);
+    return { ok: true, updatedAt };
   });
 
 export const savePracticeQuestion = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .inputValidator((data: unknown) =>
     z
-      .object({ question: z.string().min(10).max(2000), category: z.string().min(1).max(100) })
-      .parse(input),
+      .object({
+        question: z.string().min(1),
+        category: z.string().min(1),
+      })
+      .parse(data),
   )
-  .handler(async ({ data, context }) => {
-    const existing = await context.supabase
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { data: inserted, error } = await supabaseAdmin
       .from("saved_interview_questions")
-      .select("*")
-      .eq("user_id", context.userId)
-      .eq("question", data.question)
-      .limit(1)
-      .maybeSingle();
-    if (existing.error) {
-      throw new Error("Saved questions could not load.");
-    }
-    if (existing.data) return existing.data;
-    const r = await context.supabase
-      .from("saved_interview_questions")
-      .insert({ user_id: context.userId, ...data })
-      .select("*")
+      .insert({
+        user_id: user.id,
+        question: data.question,
+        category: data.category,
+        completed: false,
+      })
+      .select("id, question, category, completed")
       .single();
-    if (r.error) {
-      throw new Error("Question could not save.");
-    }
-    return r.data;
+    if (error) throw new Error(error.message);
+    return inserted;
   });
 
 export const completePracticeQuestion = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ id: z.uuid(), completed: z.boolean() }).parse(input),
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        completed: z.boolean(),
+      })
+      .parse(data),
   )
-  .handler(async ({ data, context }) => {
-    const r = await context.supabase
+  .handler(async ({ data }) => {
+    const { user } = await getCaller();
+    const { error } = await supabaseAdmin
       .from("saved_interview_questions")
       .update({ completed: data.completed })
       .eq("id", data.id)
-      .eq("user_id", context.userId)
-      .select("id")
-      .maybeSingle();
-    if (r.error || !r.data) {
-      throw new Error("Practice could not save.");
-    }
+      .eq("user_id", user.id);
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
