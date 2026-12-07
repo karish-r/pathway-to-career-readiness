@@ -67,9 +67,8 @@ export async function exportRoadmap(
     `Skill alignment: ${gap.percentage}% (self-assessed weighted match, not hiring probability)`,
   );
   line(
-    `Priority gaps: ${
-      gaps.map((r) => `${r.name} (${r.priority}: ${r.level} -> ${r.required_level})`).join(", ") ||
-      "None"
+    `Priority gaps: ${gaps.map((r) => `${r.name} (${r.priority}: ${r.level} -> ${r.required_level})`).join(", ") ||
+    "None"
     }`,
   );
   line(
