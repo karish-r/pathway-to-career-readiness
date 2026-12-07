@@ -132,13 +132,13 @@ Follow these steps to run the project locally.
 ### 1. Clone the Repository
 
 ```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
+git clone https://github.com/karish-r/pathway-to-career-readiness.git
 ```
 
 ### 2. Navigate to the Project Directory
 
 ```bash
-cd <YOUR_PROJECT_FOLDER>
+cd pathway-to-career-readiness
 ```
 
 ### 3. Install Dependencies
