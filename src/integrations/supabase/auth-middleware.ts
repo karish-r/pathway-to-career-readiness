@@ -18,11 +18,18 @@ function readEnv(key: string): string | undefined {
 }
 
 export function getSupabaseServerConfig() {
-  const url = readEnv("SUPABASE_URL") || readEnv("VITE_SUPABASE_URL") || DEFAULT_SUPABASE_URL;
+  const url =
+    readEnv("CUSTOM_SUPABASE_URL") ||
+    readEnv("SUPABASE_URL") ||
+    readEnv("VITE_SUPABASE_URL") ||
+    DEFAULT_SUPABASE_URL;
+
   const key =
+    readEnv("CUSTOM_SUPABASE_PUBLISHABLE_KEY") ||
     readEnv("SUPABASE_PUBLISHABLE_KEY") ||
     readEnv("VITE_SUPABASE_PUBLISHABLE_KEY") ||
     DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+
   return { url, key };
 }
 
