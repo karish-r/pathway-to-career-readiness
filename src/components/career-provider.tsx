@@ -275,6 +275,15 @@ export function CareerProvider({ children }: { children: ReactNode }) {
   const saveQuestionFn = useServerFn(savePracticeQuestion);
   const completeQuestionFn = useServerFn(completePracticeQuestion);
 
+  const getAccessToken = async (): Promise<string | undefined> => {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.access_token) {
+      return data.session.access_token;
+    }
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    return refreshed.session?.access_token ?? undefined;
+  };
+
   useEffect(() => {
     let active = true;
     void supabase.auth.getUser().then(({ data }) => {
@@ -362,7 +371,8 @@ export function CareerProvider({ children }: { children: ReactNode }) {
           typeof user.user_metadata?.["full_name"] === "string"
             ? user.user_metadata["full_name"]
             : "";
-        await ensureProfileFn({ data: { full_name: metaName } });
+        const accessToken = await getAccessToken();
+        await ensureProfileFn({ data: { full_name: metaName, accessToken } });
       }
 
       const roadmapIds = (r.data ?? []).map((row) => row.id);
@@ -478,24 +488,30 @@ export function CareerProvider({ children }: { children: ReactNode }) {
   };
 
   const saveProfile = async (profile: Profile) => {
+    let analysisSaved = false;
     if (user) {
-      await updateProfileFn({ data: profile });
+      const accessToken = await getAccessToken();
+      await updateProfileFn({ data: { ...profile, accessToken } });
       if (state.skills.length) {
-        const res = await saveAnalysisFn().catch(() => ({ saved: false as const }));
-        if (res.saved) {
-          setState((s) => ({ ...s, profile, analysisCount: s.analysisCount + 1 }));
-          return;
-        }
+        const res = await saveAnalysisFn({ data: { accessToken } }).catch(() => ({
+          saved: false as const,
+        }));
+        analysisSaved = Boolean(res.saved);
       }
     }
-    setState((s) => ({ ...s, profile }));
+    setState((s) => ({
+      ...s,
+      profile,
+      analysisCount: analysisSaved ? s.analysisCount + 1 : s.analysisCount,
+    }));
   };
 
   const selectCareer = async (career: string) => {
     if (user) {
-      await selectCareerFn({ data: { career } });
+      const accessToken = await getAccessToken();
+      await selectCareerFn({ data: { career, accessToken } });
       if (state.skills.length) {
-        await saveAnalysisFn().catch(() => ({ saved: false as const }));
+        await saveAnalysisFn({ data: { accessToken } }).catch(() => ({ saved: false as const }));
       }
       await refreshAccount();
     }
@@ -504,23 +520,21 @@ export function CareerProvider({ children }: { children: ReactNode }) {
 
   const saveSkills = async (skills: Skill[]) => {
     const now = new Date().toISOString();
+    let analysisSaved = false;
     if (user) {
-      await updateSkillsFn({ data: skills });
-      const res = await saveAnalysisFn().catch(() => ({ saved: false as const }));
-      setState((s) => ({
-        ...s,
-        skills,
-        assessmentCount: s.assessmentCount + 1,
-        lastAssessmentAt: now,
-        analysisCount: res.saved ? s.analysisCount + 1 : s.analysisCount,
+      const accessToken = await getAccessToken();
+      await updateSkillsFn({ data: { skills, accessToken } });
+      const res = await saveAnalysisFn({ data: { accessToken } }).catch(() => ({
+        saved: false as const,
       }));
-      return;
+      analysisSaved = Boolean(res.saved);
     }
     setState((s) => ({
       ...s,
       skills,
       assessmentCount: s.assessmentCount + 1,
       lastAssessmentAt: now,
+      analysisCount: analysisSaved ? s.analysisCount + 1 : s.analysisCount,
     }));
   };
 
@@ -533,12 +547,14 @@ export function CareerProvider({ children }: { children: ReactNode }) {
     const normalizedRoadmap: Roadmap = { ...roadmap, duration_months: durationMonths };
     let roadmapId: string = crypto.randomUUID();
     if (user) {
+      const accessToken = await getAccessToken();
       const saved = await saveRoadmapFn({
         data: {
           career: state.profile.career,
           durationMonths,
           roadmap: normalizedRoadmap,
           generationKey: generationKey ?? crypto.randomUUID(),
+          accessToken,
         },
       });
       roadmapId = saved.roadmapId;
@@ -571,7 +587,8 @@ export function CareerProvider({ children }: { children: ReactNode }) {
     let updatedAt = new Date().toISOString();
     if (user) {
       try {
-        const res = await updateTaskFn({ data: { roadmapId, key, completed: done } });
+        const accessToken = await getAccessToken();
+        const res = await updateTaskFn({ data: { roadmapId, key, completed: done, accessToken } });
         updatedAt = res.updatedAt;
       } catch {
         toast.error("Progress could not save. Please try again.");
@@ -601,7 +618,8 @@ export function CareerProvider({ children }: { children: ReactNode }) {
       completed: false,
     };
     if (user) {
-      const saved = await saveQuestionFn({ data: { question, category } });
+      const accessToken = await getAccessToken();
+      const saved = await saveQuestionFn({ data: { question, category, accessToken } });
       q = saved;
     }
     setState((s) => ({ ...s, questions: [q, ...s.questions] }));
@@ -614,7 +632,8 @@ export function CareerProvider({ children }: { children: ReactNode }) {
     const nextCompleted = !q.completed;
     if (user) {
       try {
-        await completeQuestionFn({ data: { id, completed: nextCompleted } });
+        const accessToken = await getAccessToken();
+        await completeQuestionFn({ data: { id, completed: nextCompleted, accessToken } });
       } catch {
         toast.error("Practice could not save");
         return;

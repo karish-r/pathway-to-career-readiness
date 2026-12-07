@@ -71,21 +71,30 @@ export function createUserSupabaseClient(accessToken?: string) {
   });
 }
 
-export async function requireAuthenticatedUser(requestOrToken?: Request | string | null) {
-  let token = "";
+export async function requireAuthenticatedUser(
+  requestOrToken?: Request | string | null,
+  explicitToken?: string,
+) {
+  let token = (explicitToken ?? "").replace(/^Bearer\s+/i, "").trim();
 
-  if (typeof requestOrToken === "string") {
-    token = requestOrToken.replace(/^Bearer\s+/i, "").trim();
-  } else if (requestOrToken instanceof Request) {
-    const authHeader = requestOrToken.headers.get("Authorization") ?? "";
-    token = authHeader.replace(/^Bearer\s+/i, "").trim();
-    if (!token) {
-      token = extractTokenFromCookieHeader(requestOrToken.headers.get("cookie"));
+  if (!token) {
+    if (typeof requestOrToken === "string") {
+      token = requestOrToken.replace(/^Bearer\s+/i, "").trim();
+    } else if (requestOrToken instanceof Request) {
+      const authHeader = requestOrToken.headers.get("Authorization") ?? "";
+      token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      if (!token) {
+        token = extractTokenFromCookieHeader(requestOrToken.headers.get("cookie"));
+      }
     }
   }
 
-  const client = createUserSupabaseClient(token || undefined);
-  const { data, error } = await client.auth.getUser(token || undefined);
+  if (!token) {
+    throw new Error("Unauthorized: Invalid token");
+  }
+
+  const client = createUserSupabaseClient(token);
+  const { data, error } = await client.auth.getUser(token);
 
   if (error || !data.user) {
     throw new Error("Unauthorized: Invalid token");

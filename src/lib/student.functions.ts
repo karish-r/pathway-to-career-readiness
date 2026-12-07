@@ -12,17 +12,26 @@ import {
   skillSchema,
 } from "./career-data";
 
-async function getCaller() {
-  const request = getRequest();
-  return requireAuthenticatedUser(request);
+const tokenField = z.object({ accessToken: z.string().optional() });
+
+async function getCaller(explicitToken?: string) {
+  let request: Request | null = null;
+  try {
+    request = getRequest();
+  } catch {
+    request = null;
+  }
+  return requireAuthenticatedUser(request, explicitToken);
 }
 
 export const ensureStudentProfile = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ full_name: z.string().optional() }).parse(data ?? {}),
+    z.object({ full_name: z.string().optional(), accessToken: z.string().optional() }).parse(
+      data ?? {},
+    ),
   )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { data: existing, error: selectError } = await supabaseAdmin
       .from("profiles")
       .select("id")
@@ -48,9 +57,9 @@ export const ensureStudentProfile = createServerFn({ method: "POST" })
   });
 
 export const updateStudentProfile = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => profileSchema.parse(data))
+  .inputValidator((data: unknown) => profileSchema.merge(tokenField).parse(data))
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { error } = await supabaseAdmin.from("profiles").upsert(
       {
         id: user.id,
@@ -70,9 +79,11 @@ export const updateStudentProfile = createServerFn({ method: "POST" })
   });
 
 export const selectStudentCareer = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({ career: z.string().min(1) }).parse(data))
+  .inputValidator((data: unknown) =>
+    z.object({ career: z.string().min(1), accessToken: z.string().optional() }).parse(data),
+  )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { error } = await supabaseAdmin
       .from("profiles")
       .upsert({ id: user.id, career: data.career }, { onConflict: "id" });
@@ -81,17 +92,19 @@ export const selectStudentCareer = createServerFn({ method: "POST" })
   });
 
 export const updateStudentSkills = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.array(skillSchema).parse(data))
+  .inputValidator((data: unknown) =>
+    z.object({ skills: z.array(skillSchema), accessToken: z.string().optional() }).parse(data),
+  )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { error: deleteError } = await supabaseAdmin
       .from("student_skills")
       .delete()
       .eq("user_id", user.id);
     if (deleteError) throw new Error(deleteError.message);
 
-    if (data.length) {
-      const rows = data.map((sk) => ({
+    if (data.skills.length) {
+      const rows = data.skills.map((sk) => ({
         user_id: user.id,
         name: sk.name,
         level: sk.level,
@@ -103,36 +116,38 @@ export const updateStudentSkills = createServerFn({ method: "POST" })
 
     const { error: assessError } = await supabaseAdmin.from("skill_assessments").insert({
       user_id: user.id,
-      answers: data,
+      answers: data.skills,
     });
     if (assessError) throw new Error(assessError.message);
 
     return { ok: true };
   });
 
-export const saveSkillAnalysis = createServerFn({ method: "POST" }).handler(async () => {
-  const { user } = await getCaller();
-  const [profileRes, skillsRes] = await Promise.all([
-    supabaseAdmin.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-    supabaseAdmin.from("student_skills").select("*").eq("user_id", user.id),
-  ]);
-  const career = profileRes.data?.career || "Full Stack Developer";
-  const parsedSkills = (skillsRes.data ?? []).map((s) => skillSchema.parse(s));
-  const analysis = analyzeSkills(parsedSkills, career, defaultRequirements(career));
-  const fingerprint = `${user.id}:${career}:${parsedSkills
-    .map((s) => `${s.name}:${s.level}`)
-    .sort()
-    .join("|")}`;
+export const saveSkillAnalysis = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => tokenField.parse(data ?? {}))
+  .handler(async ({ data }) => {
+    const { user } = await getCaller(data.accessToken);
+    const [profileRes, skillsRes] = await Promise.all([
+      supabaseAdmin.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabaseAdmin.from("student_skills").select("*").eq("user_id", user.id),
+    ]);
+    const career = profileRes.data?.career || "Full Stack Developer";
+    const parsedSkills = (skillsRes.data ?? []).map((s) => skillSchema.parse(s));
+    const analysis = analyzeSkills(parsedSkills, career, defaultRequirements(career));
+    const fingerprint = `${user.id}:${career}:${parsedSkills
+      .map((s) => `${s.name}:${s.level}`)
+      .sort()
+      .join("|")}`;
 
-  const { error } = await supabaseAdmin.from("skill_gap_analyses").insert({
-    user_id: user.id,
-    career,
-    fingerprint,
-    analysis,
+    const { error } = await supabaseAdmin.from("skill_gap_analyses").insert({
+      user_id: user.id,
+      career,
+      fingerprint,
+      analysis,
+    });
+    if (error) return { saved: false as const };
+    return { saved: true as const };
   });
-  if (error) return { saved: false as const };
-  return { saved: true as const };
-});
 
 export const saveRoadmapHistory = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
@@ -142,11 +157,12 @@ export const saveRoadmapHistory = createServerFn({ method: "POST" })
         durationMonths: durationSchema,
         roadmap: roadmapSchema,
         generationKey: z.string().optional(),
+        accessToken: z.string().optional(),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const genKey = data.generationKey ?? crypto.randomUUID();
     const { data: inserted, error } = await supabaseAdmin
       .from("roadmaps")
@@ -171,11 +187,12 @@ export const updateStudentTask = createServerFn({ method: "POST" })
         roadmapId: z.string().min(1),
         key: z.string().min(1),
         completed: z.boolean(),
+        accessToken: z.string().optional(),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const updatedAt = new Date().toISOString();
     const { error } = await supabaseAdmin.from("progress_tracking").upsert(
       {
@@ -197,11 +214,12 @@ export const savePracticeQuestion = createServerFn({ method: "POST" })
       .object({
         question: z.string().min(1),
         category: z.string().min(1),
+        accessToken: z.string().optional(),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { data: inserted, error } = await supabaseAdmin
       .from("saved_interview_questions")
       .insert({
@@ -222,11 +240,12 @@ export const completePracticeQuestion = createServerFn({ method: "POST" })
       .object({
         id: z.string().min(1),
         completed: z.boolean(),
+        accessToken: z.string().optional(),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const { user } = await getCaller();
+    const { user } = await getCaller(data.accessToken);
     const { error } = await supabaseAdmin
       .from("saved_interview_questions")
       .update({ completed: data.completed })
