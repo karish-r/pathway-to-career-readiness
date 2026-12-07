@@ -24,15 +24,41 @@ export function getSupabaseServerConfig() {
   return { url, key };
 }
 
+function extractTokenFromCookieHeader(cookieHeader: string | null): string {
+  if (!cookieHeader) return "";
+  const parts = cookieHeader.split(";").map((p) => p.trim());
+  const sbCookie = parts.find((p) => p.startsWith("sb-") && p.includes("-auth-token="));
+  if (!sbCookie) return "";
+
+  const eqIndex = sbCookie.indexOf("=");
+  if (eqIndex === -1) return "";
+  const rawVal = decodeURIComponent(sbCookie.slice(eqIndex + 1));
+
+  try {
+    const parsed = JSON.parse(rawVal) as unknown;
+    if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+      return parsed[0];
+    }
+    if (parsed && typeof parsed === "object" && "access_token" in parsed) {
+      const token = (parsed as { access_token?: unknown }).access_token;
+      if (typeof token === "string") return token;
+    }
+  } catch {
+    // Fallback if stored as plain token string
+  }
+
+  return rawVal.replace(/^"|"$/g, "");
+}
+
 export function createUserSupabaseClient(accessToken?: string) {
   const { url, key } = getSupabaseServerConfig();
   return createClient<Database>(url, key, {
     global: accessToken
       ? {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
       : undefined,
     auth: {
       persistSession: false,
@@ -49,6 +75,9 @@ export async function requireAuthenticatedUser(requestOrToken?: Request | string
   } else if (requestOrToken instanceof Request) {
     const authHeader = requestOrToken.headers.get("Authorization") ?? "";
     token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      token = extractTokenFromCookieHeader(requestOrToken.headers.get("cookie"));
+    }
   }
 
   const client = createUserSupabaseClient(token || undefined);

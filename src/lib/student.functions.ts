@@ -101,10 +101,11 @@ export const updateStudentSkills = createServerFn({ method: "POST" })
       if (insertError) throw new Error(insertError.message);
     }
 
-    await supabaseAdmin.from("skill_assessments").insert({
+    const { error: assessError } = await supabaseAdmin.from("skill_assessments").insert({
       user_id: user.id,
-      skills_snapshot: data,
+      answers: data,
     });
+    if (assessError) throw new Error(assessError.message);
 
     return { ok: true };
   });
@@ -118,12 +119,16 @@ export const saveSkillAnalysis = createServerFn({ method: "POST" }).handler(asyn
   const career = profileRes.data?.career || "Full Stack Developer";
   const parsedSkills = (skillsRes.data ?? []).map((s) => skillSchema.parse(s));
   const analysis = analyzeSkills(parsedSkills, career, defaultRequirements(career));
+  const fingerprint = `${user.id}:${career}:${parsedSkills
+    .map((s) => `${s.name}:${s.level}`)
+    .sort()
+    .join("|")}`;
 
   const { error } = await supabaseAdmin.from("skill_gap_analyses").insert({
     user_id: user.id,
     career,
-    match_percentage: analysis.percentage,
-    analysis_data: analysis,
+    fingerprint,
+    analysis,
   });
   if (error) return { saved: false as const };
   return { saved: true as const };
@@ -142,12 +147,14 @@ export const saveRoadmapHistory = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { user } = await getCaller();
+    const genKey = data.generationKey ?? crypto.randomUUID();
     const { data: inserted, error } = await supabaseAdmin
       .from("roadmaps")
       .insert({
         user_id: user.id,
         career: data.career,
         duration_months: data.durationMonths,
+        generation_key: genKey,
         source: "CareerPilot • personalized roadmap",
         content: data.roadmap,
       })
