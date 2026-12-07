@@ -42,6 +42,7 @@ import {
   analyzeSkills,
   careers as fallbackCareers,
   completion,
+  isProfileCompleteForRoadmap,
   learningBudget,
   makeDemoRoadmap,
   mergeConfirmedSkills,
@@ -53,7 +54,9 @@ import {
   resolveResourceTopic,
   resourceTopicCategories,
   skillSchema,
+  suggestBestResources,
   type DurationMonths,
+  type ResourceProgressStatus,
   type Skill,
 } from "@/lib/career-data";
 import { generateCareerContent } from "@/lib/career.functions";
@@ -1126,19 +1129,48 @@ export function RoadmapView() {
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<number | null>(0);
 
+  const profileReady = isProfileCompleteForRoadmap(s.profile);
+  const gapAnalysis = useMemo(
+    () => analyzeSkills(s.skills, s.profile.career, s.activeRequirements),
+    [s.skills, s.profile.career, s.activeRequirements],
+  );
+  const knownSkillsList = useMemo(
+    () => s.skills.map((sk) => `${sk.name} (${sk.level})`),
+    [s.skills],
+  );
+  const gapSkillNames = useMemo(
+    () => priorityGaps(gapAnalysis).map((g) => g.name),
+    [gapAnalysis],
+  );
   const budget = learningBudget(durationMonths, s.profile.daily_hours);
+
+  const bestOverallResources = useMemo(
+    () =>
+      suggestBestResources(
+        s.resourceLibrary,
+        gapSkillNames.length ? gapSkillNames : s.activeRequirements.map((r) => r.name),
+        s.resourceStatuses,
+        4,
+      ),
+    [s.resourceLibrary, gapSkillNames, s.activeRequirements, s.resourceStatuses],
+  );
 
   async function create() {
     if (busy) return;
     setError("");
+    if (!profileReady) {
+      setError("Complete your profile (name, qualification, career) before generating a roadmap.");
+      return;
+    }
+
     if (s.demo) {
       try {
         await s.saveRoadmap(
           makeDemoRoadmap(s.profile, s.skills, durationMonths),
-          "Demo • deterministic sample",
+          "Demo • deterministic sample (skill-gap synced)",
           durationMonths,
         );
-        toast.success("Demo roadmap updated — no AI call was made.");
+        toast.success("Demo roadmap updated using your known skills & skill gaps.");
       } catch (err) {
         fail(err);
       }
@@ -1154,9 +1186,17 @@ export function RoadmapView() {
     setBusy(true);
     try {
       const requestId = crypto.randomUUID().slice(0, 16);
+      const enrichedInterests = [
+        valid.data.interests.trim(),
+        knownSkillsList.length ? `Known skills: ${knownSkillsList.join(", ")}.` : "",
+        gapSkillNames.length ? `Priority skill gaps to cover: ${gapSkillNames.join(", ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
       const res = await generate({
         data: {
-          profile: valid.data,
+          profile: { ...valid.data, interests: enrichedInterests },
           skills: s.skills,
           kind: "roadmap",
           durationMonths,
@@ -1171,7 +1211,7 @@ export function RoadmapView() {
       if (res.kind === "roadmap") {
         await s.saveRoadmap(
           res.roadmap,
-          "Gemini AI • personalized roadmap",
+          "Gemini AI • skill-gap personalized roadmap",
           durationMonths,
           res.generationKey,
         );
@@ -1191,7 +1231,7 @@ export function RoadmapView() {
     <CareerShell title="AI Roadmap">
       <Heading
         title="Your ambition, mapped into action"
-        description="A practical learning plan built around your skill gaps, career goal and available time."
+        description="A practical learning plan built around your known skills, skill gaps, career goal and available time."
       >
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center gap-1 rounded-md border border-border bg-card p-1">
@@ -1211,7 +1251,7 @@ export function RoadmapView() {
               </button>
             ))}
           </div>
-          <Button disabled={busy || s.loading} onClick={() => void create()}>
+          <Button disabled={busy || s.loading || !profileReady} onClick={() => void create()}>
             {busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
             {busy
               ? "Building your roadmap..."
@@ -1221,6 +1261,41 @@ export function RoadmapView() {
           </Button>
         </div>
       </Heading>
+
+      {!profileReady && (
+        <div className="notice flex flex-wrap items-center justify-between gap-3">
+          <span>
+            Complete your profile (full name, educational qualification, and target career) before
+            generating a personalized roadmap.
+          </span>
+          <Button asChild size="sm">
+            <Link to="/profile">
+              Complete profile <ArrowRight />
+            </Link>
+          </Button>
+        </div>
+      )}
+
+      <div className="panel mb-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <strong>Known skills ({s.skills.length}): </strong>
+            {knownSkillsList.length ? (
+              <span>{knownSkillsList.join(", ")}</span>
+            ) : (
+              <span className="subtle">None assessed yet</span>
+            )}
+          </div>
+          <div>
+            <strong>Skill gaps ({gapSkillNames.length}): </strong>
+            {gapSkillNames.length ? (
+              <span>{gapSkillNames.join(", ")}</span>
+            ) : (
+              <span className="subtle">All required skills matched</span>
+            )}
+          </div>
+        </div>
+      </div>
 
       <div className="notice flex flex-wrap justify-between items-center gap-3">
         <span>
@@ -1278,8 +1353,8 @@ export function RoadmapView() {
       {busy && (
         <div className="panel mb-5 loading-pulse">
           <p>
-            Gemini is analyzing your skill gaps, priorities and {durationMonths}-month schedule.
-            Your previous roadmaps remain safely preserved.
+            Gemini is analyzing your known skills, skill gaps, priorities and {durationMonths}
+            -month schedule. Your previous roadmaps remain safely preserved.
           </p>
         </div>
       )}
@@ -1306,75 +1381,116 @@ export function RoadmapView() {
             {r.planning_note && <p className="subtle mt-1">{r.planning_note}</p>}
           </div>
 
-          {r.phases.map((p, i) => (
-            <section className="timeline-phase" key={`${p.title}-${i}`}>
-              <div className="flex justify-between items-start gap-3">
-                <div>
-                  <div className="eyebrow mb-2">
-                    PHASE {i + 1} · {p.weeks} WEEKS · {p.hours} HOURS
+          {r.phases.map((p, i) => {
+            const phaseSuggestions = suggestBestResources(
+              s.resourceLibrary,
+              [...p.skills, ...gapSkillNames],
+              s.resourceStatuses,
+              2,
+            );
+            return (
+              <section className="timeline-phase" key={`${p.title}-${i}`}>
+                <div className="flex justify-between items-start gap-3">
+                  <div>
+                    <div className="eyebrow mb-2">
+                      PHASE {i + 1} · {p.weeks} WEEKS · {p.hours} HOURS
+                    </div>
+                    <h2>{p.title}</h2>
                   </div>
-                  <h2>{p.title}</h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setExpanded(expanded === i ? null : i)}
+                  >
+                    {expanded === i ? "Collapse" : "View phase"}
+                  </Button>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setExpanded(expanded === i ? null : i)}
-                >
-                  {expanded === i ? "Collapse" : "View phase"}
-                </Button>
-              </div>
-              <p>{p.objective}</p>
-              <div className="skill-chips">
-                {p.skills.map((sk) => (
-                  <span className="skill-chip" key={sk}>
-                    {sk}
-                  </span>
-                ))}
-              </div>
-              {p.tasks.map((task, j) => (
-                <label
-                  className={`task-row ${s.completed[`${i}-${j}`] ? "completed" : ""}`}
-                  key={`${i}-${j}-${task}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(s.completed[`${i}-${j}`])}
-                    onChange={() => void s.toggleTask(`${i}-${j}`)}
-                  />
-                  <span>{task}</span>
-                </label>
-              ))}
-              {expanded === i && (
-                <div className="mt-5">
-                  <h3 className="text-xs font-bold">Weekly learning goals</h3>
-                  {p.weekly_targets.map((t, j) => (
-                    <p key={j}>
-                      {j + 1}. {t}
-                    </p>
+                <p>{p.objective}</p>
+                <div className="skill-chips">
+                  {p.skills.map((sk) => (
+                    <span className="skill-chip" key={sk}>
+                      {sk}
+                    </span>
                   ))}
-                  <h3 className="text-xs font-bold mt-4">Practical assignment & mini project</h3>
-                  <p>{p.exercise}</p>
-                  <p>{p.project}</p>
-                  <div className="flex gap-4 flex-wrap">
-                    {p.resource_ids.map((id) => {
-                      const resItem = s.resourceLibrary.find((item) => item.id === id);
-                      return resItem ? (
-                        <a
-                          className="text-link"
-                          href={resItem.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          key={id}
-                        >
-                          {resItem.title} <ArrowUpRight size={12} />
-                        </a>
-                      ) : null;
-                    })}
-                  </div>
                 </div>
-              )}
-            </section>
-          ))}
+                {p.tasks.map((task, j) => (
+                  <label
+                    className={`task-row ${s.completed[`${i}-${j}`] ? "completed" : ""}`}
+                    key={`${i}-${j}-${task}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(s.completed[`${i}-${j}`])}
+                      onChange={() => void s.toggleTask(`${i}-${j}`)}
+                    />
+                    <span>{task}</span>
+                  </label>
+                ))}
+                {expanded === i && (
+                  <div className="mt-5">
+                    <h3 className="text-xs font-bold">Weekly learning goals</h3>
+                    {p.weekly_targets.map((t, j) => (
+                      <p key={j}>
+                        {j + 1}. {t}
+                      </p>
+                    ))}
+                    <h3 className="text-xs font-bold mt-4">Practical assignment & mini project</h3>
+                    <p>{p.exercise}</p>
+                    <p>{p.project}</p>
+                    <div className="flex gap-4 flex-wrap mt-3">
+                      {p.resource_ids.map((id) => {
+                        const resItem = s.resourceLibrary.find((item) => item.id === id);
+                        return resItem ? (
+                          <a
+                            className="text-link"
+                            href={resItem.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            key={id}
+                          >
+                            {resItem.title} <ArrowUpRight size={12} />
+                          </a>
+                        ) : null;
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {phaseSuggestions.length > 0 && (
+                  <div className="mt-4 rounded-md border border-border bg-background p-3">
+                    <p className="text-xs font-semibold mb-2">
+                      Recommended resources to refer for Phase {i + 1}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-3">
+                        {phaseSuggestions.map((resItem) => {
+                          const st = s.resourceStatuses[resItem.id] ?? "not_started";
+                          return (
+                            <span key={resItem.id} className="inline-flex items-center gap-1.5 text-xs">
+                              <a
+                                className="text-link"
+                                href={resItem.url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {resItem.title} <ArrowUpRight size={12} />
+                              </a>
+                              <span className="subtle text-[11px]">
+                                ({st === "in_progress" ? "In progress" : "Not started"})
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <Link to="/resources" className="text-link text-xs">
+                        Track status in Resources
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })}
 
           <section className="panel">
             <h2 className="text-lg font-semibold mb-3">Your major portfolio project</h2>
@@ -1382,9 +1498,46 @@ export function RoadmapView() {
             <h3 className="text-xs font-bold mt-5 mb-3">Completion milestones</h3>
             {r.milestones.map((m) => (
               <p key={m} className="subtle">
-                • {m}
+                - {m}
               </p>
             ))}
+
+            {bestOverallResources.length > 0 && (
+              <div className="mt-6 rounded-md border border-border bg-background p-4">
+                <h3 className="text-xs font-bold mb-2">
+                  Best resources recommended below for your skill gaps
+                </h3>
+                <div className="space-y-2">
+                  {bestOverallResources.map((resItem) => {
+                    const st = s.resourceStatuses[resItem.id] ?? "not_started";
+                    return (
+                      <div
+                        key={resItem.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs border-b border-border pb-2 last:border-b-0 last:pb-0"
+                      >
+                        <div>
+                          <a
+                            href={resItem.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                          >
+                            {resItem.title} <ArrowUpRight size={12} />
+                          </a>
+                          <span className="subtle ml-2">
+                            {resItem.platform} · {resItem.skill}
+                          </span>
+                        </div>
+                        <span className="badge">
+                          {st === "in_progress" ? "IN PROGRESS" : "TO LEARN"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="form-actions">
               <Button
                 onClick={() =>
@@ -1416,11 +1569,13 @@ export function RoadmapView() {
             Choose a 3-, 6-, or 12-month planning window above and generate your personalized
             roadmap.
           </p>
-          <Button asChild variant="outline">
-            <Link to="/onboarding">
-              Complete my profile <ArrowRight />
-            </Link>
-          </Button>
+          {!profileReady && (
+            <Button asChild variant="outline">
+              <Link to="/profile">
+                Complete my profile <ArrowRight />
+              </Link>
+            </Button>
+          )}
         </div>
       )}
     </CareerShell>
@@ -1438,6 +1593,7 @@ export function ResourcesView({
   const [topicCategory, setTopicCategory] = useState("All categories");
   const [difficulty, setDifficulty] = useState("All levels");
   const [pricing, setPricing] = useState("All pricing");
+  const [statusFilter, setStatusFilter] = useState<"all" | ResourceProgressStatus>("all");
   const s = useCareer();
 
   const analysis = analyzeSkills(s.skills, s.profile.career, s.activeRequirements);
@@ -1461,12 +1617,19 @@ export function ResourcesView({
         .toLowerCase()
         .includes(search.toLowerCase());
     if (!matchesSearch) return false;
+    const currentStatus = s.resourceStatuses[r.id] ?? "not_started";
+    if (statusFilter !== "all" && currentStatus !== statusFilter) return false;
     if (isPersonalized) return true;
     const matchesTopic = topicCategory === "All categories" || topic === topicCategory;
     const matchesDiff = difficulty === "All levels" || r.difficulty === difficulty;
     const matchesPrice = pricing === "All pricing" || r.pricing === pricing;
     return matchesTopic && matchesDiff && matchesPrice;
   });
+
+  const completedCount = Object.values(s.resourceStatuses).filter((st) => st === "completed").length;
+  const inProgressCount = Object.values(s.resourceStatuses).filter(
+    (st) => st === "in_progress",
+  ).length;
 
   return (
     <CareerShell title="Learning Resources">
@@ -1478,15 +1641,20 @@ export function ResourcesView({
             : "Trusted documentation, courses and interactive platforms across career domains."
         }
       >
-        {isPersonalized ? (
-          <Button asChild variant="outline" size="sm">
-            <Link to="/resources" search={{ mode: "global" }}>
-              Explore All Learning Resources <ArrowRight />
-            </Link>
-          </Button>
-        ) : (
-          <span className="badge">GLOBAL LIBRARY</span>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="badge">
+            {inProgressCount} in progress · {completedCount} completed
+          </span>
+          {isPersonalized ? (
+            <Button asChild variant="outline" size="sm">
+              <Link to="/resources" search={{ mode: "global" }}>
+                Explore All Learning Resources <ArrowRight />
+              </Link>
+            </Button>
+          ) : (
+            <span className="badge">GLOBAL LIBRARY</span>
+          )}
+        </div>
       </Heading>
 
       {isPersonalized && (
@@ -1513,6 +1681,20 @@ export function ResourcesView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <div className="field">
+          <select
+            aria-label="Learning status filter"
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as "all" | ResourceProgressStatus)
+            }
+          >
+            <option value="all">All statuses</option>
+            <option value="not_started">Not started</option>
+            <option value="in_progress">In progress</option>
+            <option value="completed">Completed</option>
+          </select>
+        </div>
         {!isPersonalized && (
           <>
             <div className="field">
@@ -1556,15 +1738,29 @@ export function ResourcesView({
       <div className="section-grid">
         {filtered.map((r) => {
           const topic = resolveResourceTopic(r);
+          const status = s.resourceStatuses[r.id] ?? "not_started";
           return (
             <article className="panel career-card flex flex-col" key={r.id}>
               <div className="flex justify-between gap-2">
                 <div className="resource-icon">
                   <BookOpen size={19} />
                 </div>
-                <span className={`badge ${r.pricing === "Free" ? "success" : ""}`}>
-                  {r.pricing.toUpperCase()}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`badge ${
+                      status === "completed" ? "success" : status === "in_progress" ? "" : ""
+                    }`}
+                  >
+                    {status === "completed"
+                      ? "COMPLETED"
+                      : status === "in_progress"
+                        ? "IN PROGRESS"
+                        : "NOT STARTED"}
+                  </span>
+                  <span className={`badge ${r.pricing === "Free" ? "success" : ""}`}>
+                    {r.pricing.toUpperCase()}
+                  </span>
+                </div>
               </div>
               <h2>{r.title}</h2>
               <p>{r.description}</p>
@@ -1574,6 +1770,33 @@ export function ResourcesView({
                 <span className="skill-chip">{topic}</span>
                 <span className="skill-chip">{r.difficulty}</span>
               </div>
+
+              <div className="mb-4">
+                <label className="block text-[11px] font-semibold mb-1.5">Learning status</label>
+                <div className="flex gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { id: "not_started", label: "Not started" },
+                      { id: "in_progress", label: "In progress" },
+                      { id: "completed", label: "Completed" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => s.setResourceStatus(r.id, opt.id)}
+                      className={`rounded px-2 py-1 text-[11px] font-semibold border transition-colors ${
+                        status === opt.id
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-background text-muted-foreground border-border hover:bg-muted"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <Button asChild variant="outline" className="w-full mt-auto">
                 <a href={r.url} target="_blank" rel="noreferrer">
                   Start learning <ArrowUpRight />
@@ -1741,29 +1964,46 @@ export function ProgressView() {
   );
 }
 
-const sampleQuestions = [
-  {
-    question:
-      "Explain how you would structure a full stack application and manage data between its layers.",
-    category: "Technical",
-  },
-  {
-    question: "What is the difference between client-side validation and server-side validation?",
-    category: "Technical",
-  },
-  {
-    question: "Describe a difficult bug you solved. How did you isolate the cause?",
-    category: "Problem-solving",
-  },
-  {
-    question: "Tell us about a time you worked with a team and handled a disagreement.",
-    category: "Behavioral",
-  },
-  {
-    question: "Walk through your portfolio project and explain one important trade-off.",
-    category: "Portfolio",
-  },
-];
+function buildRolePlacementSet(
+  role: string,
+  skills: Skill[],
+  gaps: string[],
+): Array<{ question: string; category: "Practice" | "Aptitude" | "Communication" }> {
+  const coreSkills = gaps.length
+    ? gaps.slice(0, 3)
+    : skills.length
+      ? skills.slice(0, 3).map((sk) => sk.name)
+      : ["Core Fundamentals"];
+  const primarySkill = coreSkills[0] ?? "Core Fundamentals";
+  const secondarySkill = coreSkills[1] ?? role;
+
+  return [
+    {
+      question: `[${role}] How would you design and debug a real-world feature using ${primarySkill} while keeping performance and edge cases in mind?`,
+      category: "Practice",
+    },
+    {
+      question: `[${role}] Compare two approaches involving ${primarySkill} and ${secondarySkill} — when would you pick one over the other?`,
+      category: "Practice",
+    },
+    {
+      question: `[${role}] Aptitude: If a ${role} task takes 6 hours alone or 4 hours with a pair partner, and you complete 40% solo before pairing up, how many total hours will the task take?`,
+      category: "Aptitude",
+    },
+    {
+      question: `[${role}] Logical & Data Reasoning: A test suite catches 85% of defects before release and 60% of the remainder in staging. What percentage of total defects reach production?`,
+      category: "Aptitude",
+    },
+    {
+      question: `[${role}] Communication: Walk through a project or technical concept in 90 seconds to a non-technical stakeholder without using jargon.`,
+      category: "Communication",
+    },
+    {
+      question: `[${role}] Communication & Teamwork: Describe a time you received critical feedback on your work and how you incorporated it constructively.`,
+      category: "Communication",
+    },
+  ];
+}
 
 export function PlacementView() {
   const s = useCareer();
@@ -1773,10 +2013,28 @@ export function PlacementView() {
   const [error, setError] = useState("");
   const gen = useServerFn(generateCareerContent);
 
+  const gapAnalysis = useMemo(
+    () => analyzeSkills(s.skills, s.profile.career, s.activeRequirements),
+    [s.skills, s.profile.career, s.activeRequirements],
+  );
+  const gapSkillNames = useMemo(
+    () => priorityGaps(gapAnalysis).map((g) => g.name),
+    [gapAnalysis],
+  );
+  const roleSet = useMemo(
+    () => buildRolePlacementSet(s.profile.career, s.skills, gapSkillNames),
+    [s.profile.career, s.skills, gapSkillNames],
+  );
+
   async function create() {
+    const fallbackRoleQuestions = buildRolePlacementSet(
+      s.profile.career,
+      s.skills,
+      gapSkillNames,
+    );
     if (s.demo) {
-      setQuestions(sampleQuestions);
-      toast.info("Demo questions loaded — no AI call was made.");
+      setQuestions(fallbackRoleQuestions);
+      toast.info(`Generated ${s.profile.career} practice, aptitude & communication questions.`);
       return;
     }
     setBusy(true);
@@ -1791,12 +2049,19 @@ export function PlacementView() {
         },
       });
       if (!r.ok) {
+        setQuestions(fallbackRoleQuestions);
         setError(r.error);
         return;
       }
-      if (r.kind === "interview") setQuestions(r.questions);
+      if (r.kind === "interview") {
+        const extraAptitudeAndComm = fallbackRoleQuestions.filter(
+          (item) => item.category !== "Practice",
+        );
+        setQuestions([...r.questions, ...extraAptitudeAndComm]);
+      }
     } catch {
-      setError("Practice questions could not be generated. Your saved questions are unchanged.");
+      setQuestions(fallbackRoleQuestions);
+      setError("Live AI call failed; loaded role-specific practice set instead.");
     } finally {
       setBusy(false);
     }
@@ -1806,16 +2071,17 @@ export function PlacementView() {
     <CareerShell title="Placement Prep">
       <Heading
         title="Show up prepared. Speak with confidence."
-        description={`Practical preparation for ${s.profile.career} interviews.`}
+        description={`Role-specific practice, aptitude, and communication prep for ${s.profile.career}.`}
       >
         <Button disabled={busy} onClick={() => void create()}>
           {busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />} Generate questions
         </Button>
       </Heading>
       <p className="notice">
+        Target role: <strong>{s.profile.career}</strong> ·{" "}
         {s.demo
-          ? "Demo question bank · Sign in for role-specific Gemini questions."
-          : "Live Gemini practice · Generate personalized questions from your chosen career and skill assessment."}{" "}
+          ? "Demo mode · Role-specific questions tailored to your selected career and skills."
+          : "Live Gemini practice + role-specific aptitude & communication prompts."}{" "}
         Preparation supports readiness; it does not guarantee a placement.
       </p>
       <div className="filter-row">
@@ -1841,12 +2107,15 @@ export function PlacementView() {
           {!questions.length && (
             <div className="panel empty-state">
               <Sparkles className="mx-auto text-primary" />
-              <h2>Your personalized practice starts here</h2>
-              <p>Generate questions based on your {s.profile.career} goal and current skills.</p>
+              <h2>Your {s.profile.career} practice starts here</h2>
+              <p>
+                Click &ldquo;Generate questions&rdquo; to build role-specific practice, aptitude, and
+                communication questions for {s.profile.career}.
+              </p>
             </div>
           )}
           {questions.map((q, i) => (
-            <section className="panel" key={q.question}>
+            <section className="panel" key={`${q.category}-${i}`}>
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <span className="badge">{q.category}</span>
@@ -1924,7 +2193,7 @@ export function PlacementView() {
               <h2 className="font-semibold mb-4">{g.title}</h2>
               {g.items.map((t) => (
                 <p key={t} className="subtle mb-3">
-                  • {t}
+                  - {t}
                 </p>
               ))}
             </section>
@@ -1933,20 +2202,36 @@ export function PlacementView() {
       )}
 
       {tab === "Aptitude & communication" && (
-        <section className="panel">
-          <h2 className="font-semibold mb-4">A balanced preparation routine</h2>
-          <p className="subtle mb-3">
-            Aptitude: practice percentages, ratios, logical sequences and data interpretation.
-            Review why each answer works, not just the answer.
-          </p>
-          <p className="subtle mb-3">
-            Communication: explain a concept aloud, record a two-minute project introduction and ask
-            a friend for clear feedback.
-          </p>
-          <p className="subtle mb-3">
-            Behavioral: use Situation, Task, Action, Result to describe teamwork, conflict, learning
-            and ownership honestly.
-          </p>
+        <section className="panel space-y-5">
+          <div>
+            <h2 className="font-semibold mb-2">
+              {s.profile.career} — Aptitude & Communication Drills
+            </h2>
+            <p className="subtle">
+              Tailored to your <strong>{s.profile.career}</strong> goal and current skill set. Save
+              any prompt to track completion.
+            </p>
+          </div>
+          {roleSet
+            .filter((item) => item.category === "Aptitude" || item.category === "Communication")
+            .map((item, idx) => (
+              <div
+                key={`${item.category}-${idx}`}
+                className="rounded-md border border-border bg-background p-3.5 flex items-start justify-between gap-4"
+              >
+                <div>
+                  <span className="badge">{item.category}</span>
+                  <p className="text-xs font-medium mt-2">{item.question}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void s.saveQuestion(item.question, item.category).catch(fail)}
+                >
+                  <Bookmark /> Save
+                </Button>
+              </div>
+            ))}
           <p className="subtle">
             Interview topics:{" "}
             {s.roadmap?.interview_topics.join(" · ") ??
@@ -1958,10 +2243,25 @@ export function PlacementView() {
   );
 }
 
+const DOWNLOAD_TABS = [
+  "Profile & assessment",
+  "Skill gaps",
+  "Weekly targets",
+  "Projects & resources",
+  "Completion checklist",
+] as const;
+type DownloadTab = (typeof DOWNLOAD_TABS)[number];
+
 export function DownloadView() {
   const s = useCareer();
   const [busy, setBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<DownloadTab>("Profile & assessment");
   const progress = completion(s.roadmap, s.completed);
+  const gap = useMemo(
+    () => analyzeSkills(s.skills, s.profile.career, s.activeRequirements),
+    [s.skills, s.profile.career, s.activeRequirements],
+  );
+  const gaps = useMemo(() => priorityGaps(gap), [gap]);
 
   async function download() {
     if (!s.roadmap) return;
@@ -1989,24 +2289,155 @@ export function DownloadView() {
         title="Your future, ready to take with you"
         description="A clean, printable record of your goals, learning plan and progress."
       />
-      <section className="panel max-w-3xl">
-        <div className="stat-icon mb-5">
-          <Download size={20} />
+      <section className="panel max-w-4xl">
+        <div className="flex items-start justify-between gap-4 flex-wrap mb-5">
+          <div>
+            <div className="stat-icon mb-3">
+              <Download size={20} />
+            </div>
+            <h2 className="text-xl font-semibold">Your CareerPilot roadmap</h2>
+            <p className="subtle mt-1">
+              {s.profile.full_name || "Your profile"} · {s.profile.career}
+              {s.roadmap?.duration_months ? ` · ${s.roadmap.duration_months} Months` : ""}
+              {s.roadmap ? ` · ${progress.percentage}% complete` : ""}
+            </p>
+          </div>
+          <p className="notice m-0">{s.source}</p>
         </div>
-        <h2 className="text-xl font-semibold">Your CareerPilot roadmap</h2>
-        <p className="subtle mt-3">
-          {s.profile.full_name || "Your profile"} · {s.profile.career}
-          {s.roadmap?.duration_months ? ` · ${s.roadmap.duration_months} Months` : ""}
-          {s.roadmap ? ` · ${progress.percentage}% complete` : ""}
-        </p>
-        <div className="skill-chips">
-          <span className="skill-chip">Profile & assessment</span>
-          <span className="skill-chip">Skill gaps</span>
-          <span className="skill-chip">Weekly targets</span>
-          <span className="skill-chip">Projects & resources</span>
-          <span className="skill-chip">Completion checklist</span>
+
+        <div className="flex gap-2 flex-wrap mb-5" role="tablist" aria-label="Roadmap sections">
+          {DOWNLOAD_TABS.map((tabName) => (
+            <Button
+              key={tabName}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tabName}
+              size="sm"
+              variant={activeTab === tabName ? "default" : "outline"}
+              onClick={() => setActiveTab(tabName)}
+            >
+              {tabName}
+            </Button>
+          ))}
         </div>
-        <p className="notice">{s.source}</p>
+
+        <div className="rounded-md border border-border bg-background p-4 mb-6 text-xs space-y-2.5">
+          {activeTab === "Profile & assessment" && (
+            <>
+              <h3 className="font-semibold text-sm">Profile & Assessment Overview</h3>
+              <p>
+                <strong>Name:</strong> {s.profile.full_name || "Not provided"} ·{" "}
+                <strong>Qualification:</strong> {s.profile.qualification || "Not provided"}
+              </p>
+              <p>
+                <strong>Target Role:</strong> {s.profile.career} · <strong>Level:</strong>{" "}
+                {s.profile.experience} · <strong>Daily Availability:</strong> {s.profile.daily_hours}{" "}
+                hrs/day
+              </p>
+              <p>
+                <strong>Assessed Skills ({s.skills.length}):</strong>{" "}
+                {s.skills.length
+                  ? s.skills.map((sk) => `${sk.name} (${sk.level})`).join(", ")
+                  : "No skills assessed yet."}
+              </p>
+            </>
+          )}
+
+          {activeTab === "Skill gaps" && (
+            <>
+              <h3 className="font-semibold text-sm">
+                Skill Gaps Overview ({gap.percentage}% weighted match)
+              </h3>
+              {gaps.length ? (
+                gaps.map((g) => (
+                  <p key={g.name}>
+                    <strong>{g.name}</strong> ({g.priority} Priority): {g.level} →{" "}
+                    {g.required_level} — {g.reason}
+                  </p>
+                ))
+              ) : (
+                <p className="subtle">No skill gaps remaining for {s.profile.career}.</p>
+              )}
+            </>
+          )}
+
+          {activeTab === "Weekly targets" && (
+            <>
+              <h3 className="font-semibold text-sm">Weekly Targets & Phase Schedule</h3>
+              {s.roadmap?.phases.length ? (
+                s.roadmap.phases.map((ph, idx) => (
+                  <div key={`${ph.title}-${idx}`} className="border-b border-border pb-2 last:border-b-0">
+                    <p className="font-semibold">
+                      Phase {idx + 1}: {ph.title} ({ph.weeks} weeks · {ph.hours} hrs)
+                    </p>
+                    <p className="subtle mt-0.5">
+                      {ph.weekly_targets.length
+                        ? ph.weekly_targets.join(" · ")
+                        : ph.tasks.join(" · ")}
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="subtle">Generate a roadmap to view weekly targets.</p>
+              )}
+            </>
+          )}
+
+          {activeTab === "Projects & resources" && (
+            <>
+              <h3 className="font-semibold text-sm">Capstone Project & Learning Resources</h3>
+              {s.roadmap ? (
+                <>
+                  <p>
+                    <strong>Portfolio Project:</strong> {s.roadmap.portfolio_project}
+                  </p>
+                  <div className="space-y-1 pt-1">
+                    {s.resourceLibrary.slice(0, 6).map((resItem) => {
+                      const st = s.resourceStatuses[resItem.id] ?? "not_started";
+                      return (
+                        <p key={resItem.id}>
+                          <strong>{resItem.title}</strong> ({resItem.platform} · {resItem.skill}) —{" "}
+                          <span className="uppercase text-[10px]">
+                            {st === "in_progress"
+                              ? "In progress"
+                              : st === "completed"
+                                ? "Completed"
+                                : "Not started"}
+                          </span>
+                        </p>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="subtle">Generate a roadmap to view project and resource details.</p>
+              )}
+            </>
+          )}
+
+          {activeTab === "Completion checklist" && (
+            <>
+              <h3 className="font-semibold text-sm">
+                Completion Checklist ({progress.done}/{progress.tasks} tasks · {progress.percentage}%)
+              </h3>
+              {s.roadmap?.phases.length ? (
+                s.roadmap.phases.flatMap((ph, i) =>
+                  ph.tasks.map((task, j) => {
+                    const isDone = Boolean(s.completed[`${i}-${j}`]);
+                    return (
+                      <p key={`${i}-${j}`} className={isDone ? "line-through opacity-75" : ""}>
+                        {isDone ? "[✓]" : "[ ]"} Phase {i + 1}: {task}
+                      </p>
+                    );
+                  }),
+                )
+              ) : (
+                <p className="subtle">Generate a roadmap to track task completion.</p>
+              )}
+            </>
+          )}
+        </div>
+
         {s.roadmap ? (
           <Button disabled={busy} onClick={() => void download()}>
             {busy ? <LoaderCircle className="animate-spin" /> : <Download />}

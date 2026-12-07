@@ -1,5 +1,12 @@
 import type { Profile, Requirement, Roadmap, Skill } from "./career-data";
-import { analyzeSkills, completion, defaultRequirements, resources } from "./career-data";
+import {
+  analyzeSkills,
+  completion,
+  defaultRequirements,
+  priorityGaps,
+  resources,
+  suggestBestResources,
+} from "./career-data";
 
 export async function exportRoadmap(
   profile: Profile,
@@ -33,6 +40,13 @@ export async function exportRoadmap(
     profile.career,
     requirements?.length ? requirements : defaultRequirements(profile.career),
   );
+  const gaps = priorityGaps(gap);
+  const suggested = suggestBestResources(
+    resources,
+    gaps.map((g) => g.name),
+    {},
+    4,
+  );
   const durationLabel = roadmap.duration_months ? `${roadmap.duration_months} Months` : "Flexible";
 
   line("CareerPilot", 24);
@@ -54,10 +68,8 @@ export async function exportRoadmap(
   );
   line(
     `Priority gaps: ${
-      gap.rows
-        .filter((r) => r.status !== "Acquired")
-        .map((r) => `${r.name} (${r.priority})`)
-        .join(", ") || "None"
+      gaps.map((r) => `${r.name} (${r.priority}: ${r.level} -> ${r.required_level})`).join(", ") ||
+      "None"
     }`,
   );
   line(
@@ -92,6 +104,14 @@ export async function exportRoadmap(
   line(roadmap.portfolio_project);
   line(`Interview topics: ${roadmap.interview_topics.join("; ")}`);
   line(`Milestones: ${roadmap.milestones.join("; ")}`);
+
+  if (suggested.length) {
+    line("Recommended learning resources", 15);
+    suggested.forEach((r) => {
+      line(`${r.title} (${r.platform} · ${r.skill}): ${r.url}`);
+    });
+  }
+
   line("Estimates are planning guidance, not guarantees of completion or employment.");
 
   const safeCareer = profile.career.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");

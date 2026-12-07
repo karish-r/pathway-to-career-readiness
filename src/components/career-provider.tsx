@@ -25,6 +25,7 @@ import {
   type LearningResource,
   type Profile,
   type Requirement,
+  type ResourceProgressStatus,
   type Roadmap,
   type Skill,
 } from "@/lib/career-data";
@@ -39,6 +40,26 @@ import {
   updateStudentSkills,
   updateStudentTask,
 } from "@/lib/student.functions";
+
+const RESOURCE_STATUS_STORAGE_KEY = "careerpilot.resource.statuses.v1";
+
+function readStoredResourceStatuses(): Record<string, ResourceProgressStatus> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(RESOURCE_STATUS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const valid: Record<string, ResourceProgressStatus> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === "not_started" || v === "in_progress" || v === "completed") {
+        valid[k] = v;
+      }
+    }
+    return valid;
+  } catch {
+    return {};
+  }
+}
 
 export type Question = {
   id: string;
@@ -114,6 +135,8 @@ type CareerContext = {
   activeRoadmapId: string | null;
   selectRoadmap: (id: string) => void;
   completed: Record<string, string>;
+  resourceStatuses: Record<string, ResourceProgressStatus>;
+  setResourceStatus: (resourceId: string, status: ResourceProgressStatus) => void;
   questions: Question[];
   assessmentCount: number;
   lastAssessmentAt: string | null;
@@ -222,6 +245,22 @@ export function CareerProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<State>(emptyState);
   const [loadedUser, setLoadedUser] = useState<string | null>(null);
+  const [resourceStatuses, setResourceStatuses] = useState<Record<string, ResourceProgressStatus>>(
+    readStoredResourceStatuses,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(RESOURCE_STATUS_STORAGE_KEY, JSON.stringify(resourceStatuses));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [resourceStatuses]);
+
+  const setResourceStatus = (resourceId: string, status: ResourceProgressStatus) => {
+    setResourceStatuses((prev) => ({ ...prev, [resourceId]: status }));
+  };
 
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -611,6 +650,8 @@ export function CareerProvider({ children }: { children: ReactNode }) {
         activeRoadmapId: activeRoadmapObj?.id ?? null,
         selectRoadmap,
         completed,
+        resourceStatuses,
+        setResourceStatus,
         questions: state.questions,
         assessmentCount: state.assessmentCount,
         lastAssessmentAt: state.lastAssessmentAt,
