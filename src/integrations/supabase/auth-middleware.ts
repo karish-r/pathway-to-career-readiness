@@ -5,13 +5,15 @@ const DEFAULT_SUPABASE_URL = "https://vfmfbxfebzqqenoibofv.supabase.co";
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_KFyamIzTMKTOcthBCWfsYw_r7Z51Neh";
 
 function readEnv(key: string): string | undefined {
-  if (typeof process !== "undefined" && process.env?.[key]) {
-    return process.env[key];
-  }
-  if (typeof import.meta !== "undefined") {
-    const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
-    if (metaEnv?.[key]) return metaEnv[key];
-  }
+  const processEnv =
+    typeof process !== "undefined"
+      ? (process.env as Record<string, string | undefined>)
+      : undefined;
+  if (processEnv?.[key]) return processEnv[key];
+
+  const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  if (metaEnv?.[key]) return metaEnv[key];
+
   return undefined;
 }
 
@@ -35,7 +37,7 @@ function extractTokenFromCookieHeader(cookieHeader: string | null): string {
   const rawVal = decodeURIComponent(sbCookie.slice(eqIndex + 1));
 
   try {
-    const parsed = JSON.parse(rawVal) as unknown;
+    const parsed: unknown = JSON.parse(rawVal);
     if (Array.isArray(parsed) && typeof parsed[0] === "string") {
       return parsed[0];
     }
@@ -53,13 +55,15 @@ function extractTokenFromCookieHeader(cookieHeader: string | null): string {
 export function createUserSupabaseClient(accessToken?: string) {
   const { url, key } = getSupabaseServerConfig();
   return createClient<Database>(url, key, {
-    global: accessToken
+    ...(accessToken
       ? {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-      : undefined,
+          global: {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          },
+        }
+      : {}),
     auth: {
       persistSession: false,
       autoRefreshToken: false,
@@ -81,9 +85,7 @@ export async function requireAuthenticatedUser(requestOrToken?: Request | string
   }
 
   const client = createUserSupabaseClient(token || undefined);
-  const { data, error } = token
-    ? await client.auth.getUser(token)
-    : await client.auth.getUser();
+  const { data, error } = await client.auth.getUser(token || undefined);
 
   if (error || !data.user) {
     throw new Error("Unauthorized: Invalid token");
