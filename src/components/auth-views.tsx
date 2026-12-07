@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { LoaderCircle } from "lucide-react";
+import { ArrowRight, Compass, LoaderCircle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 
-export function AuthView({ mode = "login" }: { mode?: "login" | "signup" }) {
-  const isSignup = mode === "signup";
+export function AuthView({ mode: initialMode }: { mode?: "login" | "signup" }) {
+  const search = useSearch({ strict: false }) as { mode?: string } | undefined;
+  const isSignup = initialMode === "signup" || search?.mode === "signup";
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -83,23 +84,32 @@ export function AuthView({ mode = "login" }: { mode?: "login" | "signup" }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-6">
-      <section className="panel w-full max-w-md">
-        <h1 className="text-xl font-semibold mb-2">
-          {isSignup ? "Create your CareerPilot account" : "Sign in to CareerPilot"}
-        </h1>
-        <p className="subtle mb-6">
+    <div className="auth-shell">
+      <div className="auth-card">
+        <div className="auth-brand">
+          <div className="brand-mark">
+            <Compass size={20} />
+          </div>
+          <div>
+            <div className="brand-name">CareerPilot</div>
+            <div className="brand-tag">YOUR CAREER. REIMAGINED.</div>
+          </div>
+        </div>
+
+        <h1>{isSignup ? "Create your account" : "Welcome back"}</h1>
+        <p className="subtle">
           {isSignup
-            ? "Start with a fresh account to save your profile, skill gaps, and roadmap."
-            : "Access your saved profile, skills, roadmaps, and placement prep."}
+            ? "Start your personalized career roadmap, skill gap analysis, and progress tracker."
+            : "Sign in to access your profile, skill gaps, roadmap, and placement prep."}
         </p>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="auth-form">
           {isSignup && (
             <div className="field">
-              <label htmlFor="auth-name">Full name</label>
+              <label htmlFor="auth-fullname">Full name</label>
               <input
-                id="auth-name"
+                id="auth-fullname"
+                type="text"
                 required
                 minLength={2}
                 value={fullName}
@@ -110,7 +120,7 @@ export function AuthView({ mode = "login" }: { mode?: "login" | "signup" }) {
           )}
 
           <div className="field">
-            <label htmlFor="auth-email">Email</label>
+            <label htmlFor="auth-email">Email address</label>
             <input
               id="auth-email"
               type="email"
@@ -142,32 +152,32 @@ export function AuthView({ mode = "login" }: { mode?: "login" | "signup" }) {
           {info && <p className="notice">{info}</p>}
 
           <Button type="submit" disabled={busy} className="w-full">
-            {busy && <LoaderCircle className="animate-spin" />}
+            {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
             {isSignup ? "Create account" : "Sign in"}
           </Button>
         </form>
 
-        <div className="mt-5 text-xs flex items-center justify-between gap-2">
+        <div className="auth-footer">
           {isSignup ? (
             <span>
               Already have an account?{" "}
-              <Link to="/auth" className="underline text-primary">
+              <Link to="/auth" className="auth-link">
                 Sign in
               </Link>
             </span>
           ) : (
             <span>
-              New to CareerPilot?{" "}
-              <Link to="/auth" search={{ mode: "signup" }} className="underline text-primary">
-                Create an account
+              Don&apos;t have an account?{" "}
+              <Link to="/auth" search={{ mode: "signup" }} className="auth-link">
+                Sign up
               </Link>
             </span>
           )}
-          <Link to="/reset-password" className="underline text-muted-foreground">
-            Reset password
+          <Link to="/reset-password" className="auth-link">
+            Forgot password?
           </Link>
         </div>
-      </section>
+      </div>
     </div>
   );
 }
@@ -234,18 +244,26 @@ export function ResetPasswordView() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-6">
-      <section className="panel w-full max-w-md space-y-6">
-        <div>
-          <h1 className="text-xl font-semibold mb-2">Reset your password</h1>
-          <p className="subtle">
-            Request a password reset link by email, or set a new password if you opened a recovery link.
-          </p>
+    <div className="auth-shell">
+      <div className="auth-card">
+        <div className="auth-brand">
+          <div className="brand-mark">
+            <Compass size={20} />
+          </div>
+          <div>
+            <div className="brand-name">CareerPilot</div>
+            <div className="brand-tag">YOUR CAREER. REIMAGINED.</div>
+          </div>
         </div>
 
-        <form onSubmit={(e) => void handleSendReset(e)} className="space-y-3">
+        <h1>Reset password</h1>
+        <p className="subtle">
+          Send a password reset link to your email or update your password below.
+        </p>
+
+        <form onSubmit={(e) => void handleSendReset(e)} className="auth-form">
           <div className="field">
-            <label htmlFor="reset-email">Account email</label>
+            <label htmlFor="reset-email">Email address</label>
             <input
               id="reset-email"
               type="email"
@@ -261,7 +279,7 @@ export function ResetPasswordView() {
           </Button>
         </form>
 
-        <form onSubmit={(e) => void handleUpdatePassword(e)} className="space-y-3 border-t border-border pt-4">
+        <form onSubmit={(e) => void handleUpdatePassword(e)} className="auth-form mt-4">
           <div className="field">
             <label htmlFor="new-password">New password</label>
             <input
@@ -270,7 +288,7 @@ export function ResetPasswordView() {
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter new password"
+              placeholder="••••••••"
             />
           </div>
           <Button type="submit" disabled={busy} className="w-full">
@@ -286,12 +304,12 @@ export function ResetPasswordView() {
         )}
         {message && <p className="notice">{message}</p>}
 
-        <div className="text-xs">
-          <Link to="/auth" className="underline text-primary">
+        <div className="auth-footer">
+          <Link to="/auth" className="auth-link">
             Back to sign in
           </Link>
         </div>
-      </section>
+      </div>
     </div>
   );
 }
